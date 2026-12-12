@@ -1,0 +1,15 @@
+{
+  "title": "System Monitor",
+  "cpu": "CPU",
+  "cpuThreads": "CPU (%1 threads)",
+  "peak": "peak %1%",
+  "memory": "Memory",
+  "swap": "Swap",
+  "topProcesses": "Top Processes",
+  "tabCpu": "CPU",
+  "tabRam": "RAM",
+  "sampling": "Sampling…",
+  "noProcessData": "No process data",
+  "openBtop": "Open btop",
+  "tooltipHint": "Click for details · Right-click for btop"
+}

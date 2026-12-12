@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "id": "github.heineck66.omasys",
+  "name": "CPU and RAM",
+  "version": "1.0.0",
+  "author": "Heineck",
+  "license": "MIT",
+  "description": "Calm-until-urgent CPU sparkline, jitter-free RAM pressure meter, and native system monitor popup for the Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Widget.qml"
+  },
+  "barWidget": {
+    "displayName": "CPU and RAM",
+    "description": "Zero-fork CPU sparkline and jitter-free RAM pressure meter with an on-demand per-core and top-process popup.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "left",
+    "defaults": {
+      "showTotal": false,
+      "showRamBar": true,
+      "sampleInterval": 1000,
+      "sampleCount": 16,
+      "includeIoWait": false,
+      "cpuWarnPercent": 75,
+      "cpuUrgentPercent": 90,
+      "ramWarnPercent": 80,
+      "ramUrgentPercent": 90
+    },
+    "schema": [
+      {
+        "key": "showTotal",
+        "type": "boolean",
+        "label": "Show total RAM in bar",
+        "description": "Display used/total (e.g. 16.4/64G) instead of compact used RAM (16.4G).",
+        "defaultValue": false
+      },
+      {
+        "key": "showRamBar",
+        "type": "boolean",
+        "label": "Show RAM pressure underline",
+        "description": "Draw a 2px fill meter beneath the RAM readout.",
+        "defaultValue": true
+      },
+      {
+        "key": "sampleInterval",
+        "type": "integer",
+        "label": "Polling interval (ms)",
+        "min": 250,
+        "max": 10000,
+        "step": 250,
+        "defaultValue": 1000
+      },
+      {
+        "key": "sampleCount",
+        "type": "integer",
+        "label": "Sparkline samples",
+        "min": 6,
+        "max": 32,
+        "step": 2,
+        "defaultValue": 16
+      },
+      {
+        "key": "includeIoWait",
+        "type": "boolean",
+        "label": "Count I/O wait as busy CPU",
+        "description": "Off by default to match htop and btop.",
+        "defaultValue": false
+      },
+      {
+        "key": "cpuWarnPercent",
+        "type": "integer",
+        "label": "CPU warning threshold (%)",
+        "min": 10,
+        "max": 99,
+        "step": 5,
+        "defaultValue": 75
+      },
+      {
+        "key": "cpuUrgentPercent",
+        "type": "integer",
+        "label": "CPU urgent threshold (%)",
+        "min": 10,
+        "max": 100,
+        "step": 5,
+        "defaultValue": 90
+      },
+      {
+        "key": "ramWarnPercent",
+        "type": "integer",
+        "label": "RAM warning threshold (%)",
+        "min": 10,
+        "max": 99,
+        "step": 5,
+        "defaultValue": 80
+      },
+      {
+        "key": "ramUrgentPercent",
+        "type": "integer",
+        "label": "RAM urgent threshold (%)",
+        "min": 10,
+        "max": 100,
+        "step": 5,
+        "defaultValue": 90
+      }
+    ]
+  }
+}
