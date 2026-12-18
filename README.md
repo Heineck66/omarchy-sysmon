@@ -15,7 +15,7 @@ A calm-until-urgent CPU sparkline, jitter-free RAM pressure meter, and native `P
   - **Per-core CPU bars** and peak-core callout to catch single-core spikes that look small in an aggregate graph.
   - **CPU temperature** (via `hwmon` / `thermal_zone`) and **load average** (`/proc/loadavg`).
   - **Memory & Swap** progress bars with exact GiB readouts.
-  - **Top Processes** switcher (`CPU` / `RAM`, top 5 each) plus an **Open btop** button.
+  - **Top Processes & X-day History**: Switch between `CPU`, `RAM`, and `Both` (combined impact) across `Now`, `1h`, `24h`, and your configured retention window (e.g. `7d`, `30d`), with grouped multi-process rollups, proportional share bars, tracked-time summaries, a two-click `Clear` action, and an **Open btop** button.
 
 ## Interactions
 
@@ -29,7 +29,8 @@ A calm-until-urgent CPU sparkline, jitter-free RAM pressure meter, and native `P
 
 - **Zero-fork bar polling**: The bar reads `/proc/stat` and `/proc/meminfo` directly via Quickshell `FileView` on a 1s timer with zero subprocess spawns while the popup is closed.
 - **Zero delegate churn**: The sparkline uses a fixed-count `Repeater` instead of tearing down and recreating delegates each tick.
-- **On-demand details**: `/proc/loadavg` and `details.sh` (CPU temperature + `ps` top 5 processes) run only while the popup card is open.
+- **On-demand details**: `/proc/loadavg` and `details.sh` (CPU temperature + grouped `ps` top 5 processes for `CPU`, `RAM`, and `Both`) run only while the popup card is open.
+- **Persistent X-day metrics history (`history.sh`)**: When `historyEnabled` is `true`, a lightweight background snapshot runs every `historyIntervalSec` seconds (default `60s`), using `/proc/[pid]/stat` tick deltas and `flock` deduplication across monitors. Daily TSV logs live in `~/.local/state/omarchy/omasys/history/` (honoring `$XDG_STATE_HOME`); days older than yesterday auto-compact into hourly rollups (~20 KB/day) and files older than `historyDays` are pruned automatically. Disable recording anytime via `historyEnabled` or wipe history from the popup's two-click `Clear` button.
 - **Safe plain text**: Every text element uses `Text.PlainText`, and dynamic process names are stripped of control characters and length-capped.
 
 ## Install
@@ -59,6 +60,9 @@ Configure via Omarchy bar settings or `omarchy bar set github.heineck66.omasys <
 | `cpuUrgentPercent` | integer | `90` | CPU urgent color threshold (%) |
 | `ramWarnPercent` | integer | `80` | RAM warning color threshold (%) |
 | `ramUrgentPercent` | integer | `90` | RAM urgent color threshold (%) |
+| `historyEnabled` | boolean | `true` | Record periodic CPU and RAM process history to local state |
+| `historyDays` | integer | `7` | Retention window in days (`1`–`90`) |
+| `historyIntervalSec` | integer | `60` | Background history sampling interval in seconds (`15`–`300`) |
 
 Example:
 

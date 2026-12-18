@@ -27,7 +27,10 @@
       "cpuWarnPercent": 75,
       "cpuUrgentPercent": 90,
       "ramWarnPercent": 80,
-      "ramUrgentPercent": 90
+      "ramUrgentPercent": 90,
+      "historyEnabled": true,
+      "historyDays": 7,
+      "historyIntervalSec": 60
     },
     "schema": [
       {
@@ -104,6 +107,33 @@
         "max": 100,
         "step": 5,
         "defaultValue": 90
+      },
+      {
+        "key": "historyEnabled",
+        "type": "boolean",
+        "label": "Record metrics history",
+        "description": "Periodically record CPU and RAM process usage to local state for multi-day top consumer views.",
+        "defaultValue": true
+      },
+      {
+        "key": "historyDays",
+        "type": "integer",
+        "label": "History retention (days)",
+        "description": "Number of days of process and system metrics to retain on disk.",
+        "min": 1,
+        "max": 90,
+        "step": 1,
+        "defaultValue": 7
+      },
+      {
+        "key": "historyIntervalSec",
+        "type": "integer",
+        "label": "History sample interval (s)",
+        "description": "Seconds between background history snapshots.",
+        "min": 15,
+        "max": 300,
+        "step": 15,
+        "defaultValue": 60
       }
     ]
   }

@@ -24,11 +24,15 @@ BarWidget {
   readonly property real cpuUrgentPercent: Model.clampNumber(setting("cpuUrgentPercent", 90), 90, cpuWarnPercent, 100)
   readonly property real ramWarnPercent: Model.clampNumber(setting("ramWarnPercent", 80), 80, 10, 99)
   readonly property real ramUrgentPercent: Model.clampNumber(setting("ramUrgentPercent", 90), 90, ramWarnPercent, 100)
+  readonly property bool historyEnabled: setting("historyEnabled", true) !== false
+  readonly property int historyDays: Math.round(Model.clampNumber(setting("historyDays", 7), 7, 1, 90))
+  readonly property int historyIntervalSec: Math.round(Model.clampNumber(setting("historyIntervalSec", 60), 60, 15, 300))
 
   readonly property int barWidth: 3
   readonly property int barGap: 1
   readonly property int barRadius: Style.cornerRadius > 0 ? 1 : 0
   readonly property string detailsScriptPath: Model.localPath(Qt.resolvedUrl("details.sh"))
+  readonly property string historyScriptPath: Model.localPath(Qt.resolvedUrl("history.sh"))
 
   property real cpuPercent: 0
   property real peakCorePercent: 0
@@ -53,10 +57,27 @@ BarWidget {
   property real cpuTempC: -1
   property var topCpu: []
   property var topRam: []
+  property var topBoth: []
   property bool detailsLoaded: false
 
   property bool popupOpen: false
   property string processTab: "cpu"
+  property string timeRange: "now"
+  property var historyMeta: ({ samples: 0, observedSec: 0, avgSysCpuPct: 0, avgMemUsedKb: 0, avgMemTotalKb: 0, oldestTs: 0, newestTs: 0 })
+  property var historyCpu: []
+  property var historyRam: []
+  property var historyBoth: []
+  property bool historyLoaded: false
+  property bool historyQueryPending: false
+  property bool clearArmed: false
+
+  readonly property var availableRanges: Model.historyRanges(historyDays, historyEnabled)
+  readonly property int selectedWindowSec: {
+    for (var i = 0; i < availableRanges.length; i++) {
+      if (availableRanges[i].id === timeRange) return availableRanges[i].windowSec
+    }
+    return 0
+  }
 
   readonly property color fg: bar ? bar.barForeground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
@@ -72,6 +93,11 @@ BarWidget {
   readonly property color ramColor: ramState === "urgent" ? urgent : (ramState === "warn" ? warning : fg)
   readonly property color popupCpuColor: cpuState === "urgent" ? urgent : (cpuState === "warn" ? warning : popupFg)
   readonly property color popupRamColor: ramState === "urgent" ? urgent : (ramState === "warn" ? warning : popupFg)
+  readonly property color activeShareColor: processTab === "cpu"
+    ? (cpuState === "normal" ? Util.alpha(popupFg, 0.55) : popupCpuColor)
+    : (processTab === "ram"
+        ? (ramState === "normal" ? Util.alpha(popupFg, 0.55) : popupRamColor)
+        : Util.alpha(popupFg, 0.55))
 
   readonly property int chartInnerWidth: sampleCount * barWidth + (sampleCount - 1) * barGap
 
@@ -122,7 +148,73 @@ BarWidget {
     if (!detailsProc.running && root.detailsScriptPath !== "") detailsProc.running = true
   }
 
+  function recordHistory() {
+    if (!root.historyEnabled || root.historyScriptPath === "") return
+    if (historyRecordProc.running) return
+    historyRecordProc.command = [
+      "bash",
+      root.historyScriptPath,
+      "record",
+      String(root.historyIntervalSec),
+      String(root.historyDays)
+    ]
+    historyRecordProc.running = true
+  }
+
+  function refreshHistory() {
+    if (!root.popupOpen || root.timeRange === "now" || !root.historyEnabled) return
+    if (root.historyScriptPath === "" || root.selectedWindowSec <= 0) return
+    if (historyQueryProc.running) {
+      historyQueryPending = true
+      return
+    }
+    historyQueryPending = false
+    historyQueryProc.command = [
+      "bash",
+      root.historyScriptPath,
+      "query",
+      String(root.selectedWindowSec),
+      "6"
+    ]
+    historyQueryProc.running = true
+  }
+
+  function selectTimeRange(rangeId) {
+    if (timeRange === rangeId) return
+    timeRange = rangeId
+    clearArmed = false
+    clearResetTimer.stop()
+    if (rangeId === "now") {
+      refreshDetails()
+    } else {
+      historyLoaded = false
+      refreshHistory()
+    }
+  }
+
+  function rangeLabel(rangeObj) {
+    if (!rangeObj) return ""
+    if (rangeObj.labelKey === "rangeDays") return strings.t("rangeDays").arg(rangeObj.days)
+    return strings.t(rangeObj.labelKey)
+  }
+
+  function handleClearClick() {
+    if (!clearArmed) {
+      clearArmed = true
+      clearResetTimer.restart()
+      return
+    }
+    clearArmed = false
+    clearResetTimer.stop()
+    if (!historyClearProc.running && root.historyScriptPath !== "") {
+      historyClearProc.command = ["bash", root.historyScriptPath, "clear"]
+      historyClearProc.running = true
+    }
+  }
+
   function close() {
+    clearArmed = false
+    clearResetTimer.stop()
     popupOpen = false
   }
 
@@ -190,7 +282,32 @@ BarWidget {
     cpuTempC = parsed.tempC
     topCpu = parsed.topCpu
     topRam = parsed.topRam
+    topBoth = parsed.topBoth
     detailsLoaded = true
+  }
+
+  function ingestHistory(raw) {
+    var parsed = Model.parseHistory(raw, strings.t("peakShort"))
+    historyMeta = parsed.meta
+    historyCpu = parsed.topCpu
+    historyRam = parsed.topRam
+    historyBoth = parsed.topBoth
+    historyLoaded = true
+  }
+
+  onAvailableRangesChanged: {
+    var found = false
+    for (var i = 0; i < availableRanges.length; i++) {
+      if (availableRanges[i].id === timeRange) {
+        found = true
+        break
+      }
+    }
+    if (!found) {
+      timeRange = "now"
+      clearArmed = false
+      clearResetTimer.stop()
+    }
   }
 
   onShowTotalChanged: {
@@ -206,7 +323,13 @@ BarWidget {
   }
 
   onPopupOpenChanged: {
-    if (popupOpen) refreshDetails()
+    if (popupOpen) {
+      refreshDetails()
+      if (timeRange !== "now") refreshHistory()
+    } else {
+      clearArmed = false
+      clearResetTimer.stop()
+    }
   }
 
   implicitWidth: button.implicitWidth
@@ -231,6 +354,31 @@ BarWidget {
     repeat: true
     triggeredOnStart: false
     onTriggered: root.refreshDetails()
+  }
+
+  Timer {
+    id: historySeedTimer
+    interval: 5000
+    running: root.historyEnabled
+    repeat: false
+    onTriggered: root.recordHistory()
+  }
+
+  Timer {
+    id: historyRecordTimer
+    interval: root.historyIntervalSec * 1000
+    running: root.historyEnabled
+    repeat: true
+    triggeredOnStart: false
+    onTriggered: root.recordHistory()
+  }
+
+  Timer {
+    id: clearResetTimer
+    interval: 4000
+    running: false
+    repeat: false
+    onTriggered: root.clearArmed = false
   }
 
   FileView {
@@ -260,6 +408,45 @@ BarWidget {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.ingestDetails(text)
+    }
+  }
+
+  Process {
+    id: historyRecordProc
+    running: false
+    command: []
+    onExited: function() {
+      if (root.popupOpen && root.timeRange !== "now") root.refreshHistory()
+    }
+  }
+
+  Process {
+    id: historyQueryProc
+    running: false
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.ingestHistory(text)
+    }
+    onExited: function() {
+      if (root.historyQueryPending) {
+        root.historyQueryPending = false
+        root.refreshHistory()
+      }
+    }
+  }
+
+  Process {
+    id: historyClearProc
+    running: false
+    command: []
+    onExited: function() {
+      root.historyMeta = { samples: 0, observedSec: 0, avgSysCpuPct: 0, avgMemUsedKb: 0, avgMemTotalKb: 0, oldestTs: 0, newestTs: 0 }
+      root.historyCpu = []
+      root.historyRam = []
+      root.historyBoth = []
+      root.historyLoaded = true
+      root.clearArmed = false
     }
   }
 
@@ -516,7 +703,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(320))
+    contentWidth: popup.fittedContentWidth(Style.space(350))
     contentHeight: popup.fittedContentHeight(popupColumn.implicitHeight)
 
     Column {
@@ -756,7 +943,7 @@ BarWidget {
         foreground: root.popupFg
       }
 
-      // ---------- Top Processes ----------
+      // ---------- Top Processes / Historical Consumers ----------
       Column {
         width: parent.width
         spacing: Style.space(6)
@@ -767,7 +954,7 @@ BarWidget {
 
           PanelSectionHeader {
             id: procHeader
-            text: strings.t("topProcesses")
+            text: root.timeRange === "now" ? strings.t("topProcesses") : strings.t("topConsumers")
             foreground: root.popupFg
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
@@ -800,19 +987,111 @@ BarWidget {
               foreground: root.popupFg
               onClicked: root.processTab = "ram"
             }
+
+            Button {
+              text: strings.t("tabBoth")
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(7)
+              verticalPadding: Style.space(2)
+              selected: root.processTab === "both"
+              bordered: true
+              foreground: root.popupFg
+              onClicked: root.processTab = "both"
+            }
+          }
+        }
+
+        Row {
+          visible: root.historyEnabled
+          width: parent.width
+          spacing: Style.space(4)
+
+          Repeater {
+            model: root.availableRanges
+
+            Button {
+              required property var modelData
+              text: root.rangeLabel(modelData)
+              fontSize: Style.font.caption
+              horizontalPadding: Style.space(7)
+              verticalPadding: Style.space(2)
+              selected: root.timeRange === modelData.id
+              bordered: true
+              foreground: root.popupFg
+              onClicked: root.selectTimeRange(modelData.id)
+            }
+          }
+        }
+
+        Item {
+          visible: root.timeRange !== "now"
+          width: parent.width
+          implicitHeight: Math.max(historySummary.implicitHeight, clearHistoryBtn.visible ? clearHistoryBtn.implicitHeight : 0)
+
+          Text {
+            id: historySummary
+            textFormat: Text.PlainText
+            text: {
+              if (!root.historyLoaded) return strings.t("sampling")
+              if (root.historyMeta.samples <= 0) {
+                return strings.t("collectingHistory").arg(Model.formatDurationShort(root.historyIntervalSec))
+              }
+              return strings.t("trackedSummary")
+                .arg(Model.formatDurationShort(root.historyMeta.observedSec))
+                .arg(Math.round(root.historyMeta.avgSysCpuPct))
+                .arg(Model.formatMemShort(root.historyMeta.avgMemUsedKb))
+            }
+            color: root.popupMuted
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideRight
+            anchors.left: parent.left
+            anchors.right: clearHistoryBtn.visible ? clearHistoryBtn.left : parent.right
+            anchors.rightMargin: clearHistoryBtn.visible ? Style.space(6) : 0
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          Button {
+            id: clearHistoryBtn
+            visible: root.historyLoaded && root.historyMeta.samples > 0
+            text: root.clearArmed ? strings.t("confirmClear") : strings.t("clearHistory")
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(6)
+            verticalPadding: Style.space(1)
+            bordered: true
+            selected: root.clearArmed
+            foreground: root.clearArmed ? root.urgent : root.popupMuted
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            onClicked: root.handleClearClick()
           }
         }
 
         Column {
           width: parent.width
-          spacing: Style.space(4)
+          spacing: Style.space(5)
 
-          readonly property var rows: root.processTab === "cpu" ? root.topCpu : root.topRam
+          readonly property var rows: {
+            if (root.timeRange === "now") {
+              if (root.processTab === "ram") return root.topRam
+              if (root.processTab === "both") return root.topBoth
+              return root.topCpu
+            }
+            if (root.processTab === "ram") return root.historyRam
+            if (root.processTab === "both") return root.historyBoth
+            return root.historyCpu
+          }
 
           Text {
             visible: parent.rows.length === 0
             textFormat: Text.PlainText
-            text: root.detailsLoaded ? strings.t("noProcessData") : strings.t("sampling")
+            text: {
+              if (root.timeRange === "now") {
+                return root.detailsLoaded ? strings.t("noProcessData") : strings.t("sampling")
+              }
+              if (!root.historyLoaded) return strings.t("sampling")
+              return root.historyMeta.samples > 0 ? strings.t("noProcessData") : strings.t("noHistoryData")
+            }
             color: root.popupMuted
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
@@ -821,34 +1100,61 @@ BarWidget {
           Repeater {
             model: parent.rows
 
-            Item {
+            Column {
               required property var modelData
               width: parent.width
-              implicitHeight: Math.max(procName.implicitHeight, procMetric.implicitHeight)
+              spacing: Style.space(2)
 
-              Text {
-                id: procName
-                textFormat: Text.PlainText
-                text: modelData.name
-                color: root.popupFg
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                elide: Text.ElideRight
-                anchors.left: parent.left
-                anchors.right: procMetric.left
-                anchors.rightMargin: Style.space(8)
-                anchors.verticalCenter: parent.verticalCenter
+              Item {
+                width: parent.width
+                implicitHeight: Math.max(procName.implicitHeight, procMetric.implicitHeight)
+
+                Text {
+                  id: procName
+                  textFormat: Text.PlainText
+                  text: modelData.pids > 1 ? (modelData.name + " (×" + modelData.pids + ")") : modelData.name
+                  color: root.popupFg
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                  anchors.left: parent.left
+                  anchors.right: procMetric.left
+                  anchors.rightMargin: Style.space(8)
+                  anchors.verticalCenter: parent.verticalCenter
+                }
+
+                Text {
+                  id: procMetric
+                  textFormat: Text.PlainText
+                  text: modelData.label
+                  color: root.popupMuted
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                }
               }
 
-              Text {
-                id: procMetric
-                textFormat: Text.PlainText
-                text: modelData.label
-                color: root.popupMuted
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
+              Rectangle {
+                width: parent.width
+                height: 2
+                radius: root.barRadius
+                color: root.popupTrack
+
+                Rectangle {
+                  anchors.left: parent.left
+                  anchors.top: parent.top
+                  anchors.bottom: parent.bottom
+                  width: modelData.share > 0
+                    ? Math.max(2, Math.round(parent.width * Util.clamp(modelData.share, 0, 1)))
+                    : 0
+                  radius: parent.radius
+                  color: root.activeShareColor
+
+                  Behavior on width {
+                    NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
+                  }
+                }
               }
             }
           }

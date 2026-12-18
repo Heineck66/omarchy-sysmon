@@ -209,10 +209,31 @@ function sanitizeLabel(text, maxLen) {
   return cleaned
 }
 
+function nonNeg(value) {
+  var n = Number(value)
+  if (!isFinite(n) || n < 0) return 0
+  return n
+}
+
+function attachShares(rows, metricKey) {
+  var maxVal = 0
+  for (var i = 0; i < rows.length; i++) {
+    var v = nonNeg(rows[i][metricKey])
+    if (v > maxVal) maxVal = v
+  }
+  for (var j = 0; j < rows.length; j++) {
+    var cur = nonNeg(rows[j][metricKey])
+    rows[j].share = maxVal > 0 ? Math.min(1, cur / maxVal) : 0
+  }
+  return rows
+}
+
 function parseDetails(raw) {
   var tempC = -1
   var topCpu = []
   var topRam = []
+  var topBoth = []
+  var pidCounts = {}
   var lines = String(raw || "").split("\n")
 
   for (var i = 0; i < lines.length; i++) {
@@ -229,7 +250,9 @@ function parseDetails(raw) {
         topCpu.push({
           name: cpuName,
           value: cpuVal,
-          label: cpuVal.toFixed(1) + "%"
+          label: cpuVal.toFixed(1) + "%",
+          pids: 1,
+          share: 0
         })
       }
     } else if (parts[0] === "topram" && parts.length >= 4 && topRam.length < 5) {
@@ -240,16 +263,216 @@ function parseDetails(raw) {
         topRam.push({
           name: ramName,
           value: isFinite(memPct) ? memPct : 0,
-          label: formatMemShort(rssKb)
+          rssKb: Math.max(0, rssKb),
+          label: formatMemShort(rssKb),
+          pids: 1,
+          share: 0
         })
+      }
+    } else if (parts[0] === "topboth" && parts.length >= 5 && topBoth.length < 5) {
+      var bCpu = Number(parts[1])
+      var bRss = Number(parts[2])
+      var bMem = Number(parts[3])
+      var bName = sanitizeLabel(parts.slice(4).join(" "), 24)
+      if (isFinite(bCpu) && isFinite(bRss) && bName !== "") {
+        var safeCpu = Math.max(0, bCpu)
+        var safeRss = Math.max(0, bRss)
+        var safeMem = isFinite(bMem) && bMem >= 0 ? bMem : 0
+        topBoth.push({
+          name: bName,
+          value: safeCpu + safeMem,
+          cpu: safeCpu,
+          rssKb: safeRss,
+          label: Math.round(safeCpu) + "% · " + formatMemShort(safeRss),
+          pids: 1,
+          share: 0
+        })
+      }
+    } else if (parts[0] === "proccount" && parts.length >= 3) {
+      var pCount = Math.round(Number(parts[1]))
+      var pName = sanitizeLabel(parts.slice(2).join(" "), 24)
+      if (isFinite(pCount) && pCount > 1 && pName !== "") {
+        pidCounts[pName] = pCount
       }
     }
   }
 
+  if (topBoth.length === 0 && (topCpu.length > 0 || topRam.length > 0)) {
+    var byName = {}
+    var merged = []
+    for (var cIdx = 0; cIdx < topCpu.length; cIdx++) {
+      var cItem = topCpu[cIdx]
+      byName[cItem.name] = {
+        name: cItem.name,
+        cpu: nonNeg(cItem.value),
+        rssKb: 0,
+        memPct: 0
+      }
+      merged.push(byName[cItem.name])
+    }
+    for (var rIdx = 0; rIdx < topRam.length; rIdx++) {
+      var rItem = topRam[rIdx]
+      if (!byName[rItem.name]) {
+        byName[rItem.name] = {
+          name: rItem.name,
+          cpu: 0,
+          rssKb: nonNeg(rItem.rssKb),
+          memPct: nonNeg(rItem.value)
+        }
+        merged.push(byName[rItem.name])
+      } else {
+        byName[rItem.name].rssKb = nonNeg(rItem.rssKb)
+        byName[rItem.name].memPct = nonNeg(rItem.value)
+      }
+    }
+    merged.sort(function(a, b) {
+      return (b.cpu + b.memPct) - (a.cpu + a.memPct)
+    })
+    for (var mIdx = 0; mIdx < merged.length && mIdx < 5; mIdx++) {
+      var m = merged[mIdx]
+      topBoth.push({
+        name: m.name,
+        value: m.cpu + m.memPct,
+        cpu: m.cpu,
+        rssKb: m.rssKb,
+        label: Math.round(m.cpu) + "% · " + formatMemShort(m.rssKb),
+        pids: 1,
+        share: 0
+      })
+    }
+  }
+
+  var lists = [topCpu, topRam, topBoth]
+  for (var l = 0; l < lists.length; l++) {
+    for (var k = 0; k < lists[l].length; k++) {
+      var nKey = lists[l][k].name
+      if (pidCounts[nKey]) lists[l][k].pids = pidCounts[nKey]
+    }
+  }
+
+  attachShares(topCpu, "value")
+  attachShares(topRam, "rssKb")
+  attachShares(topBoth, "value")
+
   return {
     tempC: tempC,
     topCpu: topCpu,
-    topRam: topRam
+    topRam: topRam,
+    topBoth: topBoth
+  }
+}
+
+function historyRanges(historyDays, historyEnabled) {
+  var ranges = [
+    { id: "now", windowSec: 0, days: 0, labelKey: "rangeNow" }
+  ]
+  if (historyEnabled === false) return ranges
+
+  var days = Math.round(clampNumber(historyDays, 7, 1, 90))
+  ranges.push({ id: "1h", windowSec: 3600, days: 0, labelKey: "range1h" })
+  ranges.push({ id: "24h", windowSec: 86400, days: 1, labelKey: "range24h" })
+  if (days > 7) {
+    ranges.push({ id: "7d", windowSec: 7 * 86400, days: 7, labelKey: "rangeDays" })
+  }
+  if (days > 1) {
+    ranges.push({ id: days + "d", windowSec: days * 86400, days: days, labelKey: "rangeDays" })
+  }
+  return ranges
+}
+
+function formatDurationShort(seconds) {
+  var s = Math.round(Number(seconds))
+  if (!isFinite(s) || s <= 0) return "0s"
+  if (s < 60) return s + "s"
+  var totalMin = Math.round(s / 60)
+  if (totalMin < 60) return totalMin + "m"
+  var totalHours = Math.floor(s / 3600)
+  if (totalHours < 24) {
+    var remMin = Math.floor((s % 3600) / 60)
+    return remMin > 0 ? (totalHours + "h " + remMin + "m") : (totalHours + "h")
+  }
+  var days = Math.floor(totalHours / 24)
+  var remHours = totalHours % 24
+  return remHours > 0 ? (days + "d " + remHours + "h") : (days + "d")
+}
+
+function formatHistoryRow(item, mode, peakPrefix) {
+  var pk = peakPrefix ? String(peakPrefix) : "pk"
+  if (mode === "cpu") {
+    return nonNeg(item.avgCpuPct).toFixed(1) + "% · " + formatDurationShort(item.cpuSec)
+  }
+  if (mode === "ram") {
+    return formatMemShort(nonNeg(item.avgRssKb)) + " · " + pk + " " + formatMemShort(nonNeg(item.peakRssKb))
+  }
+  return Math.round(nonNeg(item.avgCpuPct)) + "% · " + formatMemShort(nonNeg(item.avgRssKb))
+}
+
+function parseHistory(raw, peakPrefix) {
+  var meta = {
+    samples: 0,
+    observedSec: 0,
+    avgSysCpuPct: 0,
+    avgMemUsedKb: 0,
+    avgMemTotalKb: 0,
+    oldestTs: 0,
+    newestTs: 0
+  }
+  var topCpu = []
+  var topRam = []
+  var topBoth = []
+  var lines = String(raw || "").split("\n")
+
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i]
+    if (!line) continue
+    var parts = line.split("\t")
+    var tag = parts[0]
+
+    if (tag === "meta" && parts.length >= 8) {
+      meta.samples = Math.round(nonNeg(parts[1]))
+      meta.observedSec = nonNeg(parts[2])
+      meta.avgSysCpuPct = Math.min(100, nonNeg(parts[3]))
+      meta.avgMemUsedKb = nonNeg(parts[4])
+      meta.avgMemTotalKb = nonNeg(parts[5])
+      meta.oldestTs = nonNeg(parts[6])
+      meta.newestTs = nonNeg(parts[7])
+    } else if ((tag === "cpu" || tag === "ram" || tag === "both") && parts.length >= 8) {
+      var target = tag === "cpu" ? topCpu : (tag === "ram" ? topRam : topBoth)
+      if (target.length >= 15) continue
+      var name = sanitizeLabel(parts[1], 24)
+      if (name === "") continue
+      var avgCpuPct = Math.min(100, nonNeg(parts[2]))
+      var cpuSec = nonNeg(parts[3])
+      var avgRssKb = nonNeg(parts[4])
+      var peakRssKb = Math.max(avgRssKb, nonNeg(parts[5]))
+      var avgMemPct = Math.min(100, nonNeg(parts[6]))
+      var pids = Math.max(1, Math.round(nonNeg(parts[7])))
+      var row = {
+        name: name,
+        avgCpuPct: avgCpuPct,
+        cpuSec: cpuSec,
+        avgRssKb: avgRssKb,
+        peakRssKb: peakRssKb,
+        avgMemPct: avgMemPct,
+        bothScore: avgCpuPct + avgMemPct,
+        pids: pids,
+        share: 0,
+        label: ""
+      }
+      row.label = formatHistoryRow(row, tag, peakPrefix)
+      target.push(row)
+    }
+  }
+
+  attachShares(topCpu, "cpuSec")
+  attachShares(topRam, "avgRssKb")
+  attachShares(topBoth, "bothScore")
+
+  return {
+    meta: meta,
+    topCpu: topCpu,
+    topRam: topRam,
+    topBoth: topBoth
   }
 }
 
@@ -278,6 +501,10 @@ if (typeof module !== "undefined") {
     pressureState: pressureState,
     sanitizeLabel: sanitizeLabel,
     parseDetails: parseDetails,
+    historyRanges: historyRanges,
+    formatDurationShort: formatDurationShort,
+    formatHistoryRow: formatHistoryRow,
+    parseHistory: parseHistory,
     clampNumber: clampNumber
   }
 }
