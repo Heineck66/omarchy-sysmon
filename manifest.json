@@ -5,7 +5,17 @@
   "version": "1.0.0",
   "author": "Heineck",
   "license": "MIT",
-  "description": "Calm-until-urgent CPU sparkline, jitter-free RAM pressure meter, and native system monitor popup for the Omarchy bar.",
+  "description": "Calm-until-urgent CPU sparkline, jitter-free RAM pressure meter, and native system monitor (sysmon) popup for the Omarchy bar.",
+  "aliases": [
+    "sysmon",
+    "system monitor",
+    "resource monitor",
+    "cpu monitor",
+    "ram monitor",
+    "memory",
+    "processes",
+    "top"
+  ],
   "kinds": [
     "bar-widget"
   ],
